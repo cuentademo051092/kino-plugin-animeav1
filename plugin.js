@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.13 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.14 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -568,13 +568,30 @@ async function upnShareNew(origin, id, headers) {
   const ph = playHeaders || headers;
   for (const url of cands) {
     try {
-      if (/\.mp4/i.test(url) && !/\.m3u8/i.test(url)) {
-        await checkVideo(url, ph);
+      // look at the first bytes to know what the link really is (a playlist, an mp4, or something else)
+      const pr = await kino.fetch(url, { headers: Object.assign({ Range: "bytes=0-1023" }, ph), timeoutMs: 8000 });
+      if (pr.status !== 200 && pr.status !== 206) throw new Error("HTTP " + pr.status);
+      const ct = String((pr.headers && pr.headers["content-type"]) || "");
+      let kind = "", peek = "";
+      if (/mpegurl|text|json|html|xml/i.test(ct)) {
+        const tx = String(await pr.text());
+        peek = tx.slice(0, 50).replace(/\s+/g, " ");
+        if (tx.indexOf("#EXTM3U") >= 0) kind = "hls";
+      } else {
+        const bin = atob(String(await pr.base64()));
+        peek = "hex:" + Array.from(bin.slice(0, 12)).map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
+        if (bin.slice(4, 8) === "ftyp") kind = "mp4";
+        else if (bin.slice(0, 7) === "#EXTM3U") kind = "hls";
+      }
+      if (kind === "hls") {
+        await checkHls(url, ph);
+        return { url, mime: "application/vnd.apple.mpegurl", headers: ph, expiresInSeconds: 1800 };
+      }
+      if (kind === "mp4") {
         return { url, mime: "video/mp4", headers: ph, expiresInSeconds: 1800 };
       }
-      await checkHls(url, ph);
-      return { url, mime: "application/vnd.apple.mpegurl", headers: ph, expiresInSeconds: 1800 };
-    } catch (e) { lastErr = e; }
+      throw new Error("tipo raro ct=" + ct.slice(0, 30) + " " + peek + " url=" + url.slice(0, 110));
+    } catch (e) { lastErr = e; kino.log("animeav1 upnshare candidate:", e && e.message); }
   }
   throw new Error("resolve link malo: " + (lastErr && lastErr.message) + " " + cands[0].slice(0, 90));
 }

@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.2 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.3 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -462,7 +462,22 @@ async function fromUpnShare(embedUrl) {
   if (!r.ok) {
     let body = "";
     try { body = String(await r.text()).slice(0, 100).replace(/\s+/g, " "); } catch (_) {}
-    throw new Error("upnshare api HTTP " + r.status + " | embed=" + String(embedUrl).slice(0, 140) + " | api=" + api.slice(0, 200) + " | body=" + body);
+    let found = "";
+    try {
+      const pg = await kino.fetch(origin + "/", { headers });
+      const html = await pg.text();
+      const srcs = (html.match(/src=["']([^"']+\.js[^"']*)["']/g) || []).map((x) => x.replace(/^src=["']|["']$/g, "")).slice(0, 3);
+      const apis = new Set();
+      for (const sp of srcs) {
+        try {
+          const js = await (await kino.fetch(new URL(sp, origin + "/").href, { headers })).text();
+          (js.match(/["'`]\/?api\/[A-Za-z0-9_\/\-\.\?=&]{2,60}/g) || []).forEach((m) => apis.add(m.slice(1)));
+          (js.match(/["'`]\/(?:v1|v2|player|stream|source|info|video)[A-Za-z0-9_\/\-\.\?=&]{2,50}/g) || []).slice(0, 8).forEach((m) => apis.add(m.slice(1)));
+        } catch (_) {}
+      }
+      found = " | pagina=" + pg.status + " scripts=" + srcs.join(",").slice(0, 120) + " | apis=" + Array.from(apis).slice(0, 14).join(" ").slice(0, 420);
+    } catch (e) { found = " | diag fallo " + (e && e.message); }
+    throw new Error("upnshare api HTTP " + r.status + " | api=" + api.slice(0, 90) + found);
   }
   let info;
   try {

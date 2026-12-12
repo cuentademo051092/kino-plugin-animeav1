@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.9 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.10 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -464,6 +464,7 @@ async function upnShareNew(origin, id, headers) {
   if (!j || !j.url) throw new Error("resolve sin url: " + raw.slice(0, 120).replace(/\s+/g, " "));
   const first = resolveUrl(origin + "/", String(j.url));
   const cands = [];
+  let playHeaders = null;
   if (/\.m3u8|\.mp4|\.txt(\?|$)/i.test(first) && !/\/#/.test(first)) cands.push(first);
   else {
     // the url is a page: look inside for a playlist or a file (follow one iframe level)
@@ -485,36 +486,55 @@ async function upnShareNew(origin, id, headers) {
       }
     } catch (e) { throw new Error("resolve url=" + first.slice(0, 60) + " fetch " + (e && e.message)); }
     if (!cands.length) {
-      // the page is a single-page player: read its script and report the api paths it calls
-      let diag = "";
+      // turboembed is a single-page player (JW Player) that asks /api/stream?s=<id> for the playlist
+      const pu = new URL(pageUrl);
+      const tid = pu.pathname.replace(/^\/+|\/+$/g, "");
+      const ph2 = { "User-Agent": BROWSER_UA, Referer: pageUrl, Accept: "*/*" };
+      let note = "";
       try {
-        const sm = html.match(/<script[^>]+src=["']([^"']+\.js)["']/i);
-        if (sm) {
-          const jsUrl = resolveUrl(pageUrl, sm[1]);
-          const jr = await kino.fetch(jsUrl, { headers: { "User-Agent": BROWSER_UA, Referer: pageUrl } });
+        const sr = await kino.fetch(pu.origin + "/api/stream?s=" + encodeURIComponent(tid), { headers: ph2 });
+        const st = String(await sr.text());
+        let hit = findIn(st);
+        if (!hit) {
+          try {
+            const pick = (o) => {
+              if (!o) return "";
+              if (typeof o === "string") return /^https?:|^\//.test(o) ? o : "";
+              if (Array.isArray(o)) { for (const it of o) { const v = pick(it); if (v) return v; } return ""; }
+              for (const k of ["url", "file", "src", "stream", "playlist", "hls", "m3u8", "sources", "data"]) { const v = pick(o[k]); if (v) return v; }
+              return "";
+            };
+            const v = pick(JSON.parse(st));
+            if (v) hit = resolveUrl(pu.origin + "/", v);
+          } catch (_) {}
+        }
+        if (hit) { cands.push(hit); playHeaders = { "User-Agent": BROWSER_UA, Referer: pu.origin + "/" }; }
+        else note = " STREAM " + sr.status + " " + st.slice(0, 160).replace(/\s+/g, " ");
+      } catch (e) { note = " STREAM fallo " + (e && e.message); }
+      if (!cands.length) {
+        let ctx = "";
+        try {
+          const sm = html.match(/<script[^>]+src=["']([^"']+\.js)["']/i);
+          const jr = await kino.fetch(resolveUrl(pageUrl, sm[1]), { headers: { "User-Agent": BROWSER_UA, Referer: pageUrl } });
           const js = String(await jr.text());
-          const paths = [];
-          const re = /["'`](\/[A-Za-z0-9_\-\/.]*(?:api|source|video|stream|embed|player|get|play)[A-Za-z0-9_\-\/.?=&${}]*)["'`]/gi;
-          let m;
-          while ((m = re.exec(js)) && paths.length < 14) if (paths.indexOf(m[1]) < 0) paths.push(m[1]);
-          const ctx = [];
-          const re2 = /fetch\(/g;
-          while ((m = re2.exec(js)) && ctx.length < 4) ctx.push(js.slice(m.index, m.index + 130).replace(/\s+/g, " "));
-          diag = " JS=" + sm[1] + " len=" + js.length + " PATHS=" + paths.join(" ") + " FETCH=" + ctx.join(" ## ");
-        } else diag = " sin script";
-      } catch (e) { diag = " diag fallo " + (e && e.message); }
-      throw new Error("resolve sin video en " + pageUrl.slice(0, 50) + diag);
+          const k1 = js.indexOf("/api/stream?s=");
+          const k2 = js.indexOf("/api/view");
+          ctx = " J1=" + js.slice(Math.max(0, k1 - 300), k1 + 220).replace(/\s+/g, " ") + " J2=" + js.slice(Math.max(0, k2 - 200), k2 + 200).replace(/\s+/g, " ");
+        } catch (e) { ctx = " ctx fallo " + (e && e.message); }
+        throw new Error("turbo sin video id=" + tid + note + ctx);
+      }
     }
   }
   let lastErr;
+  const ph = playHeaders || headers;
   for (const url of cands) {
     try {
       if (/\.mp4/i.test(url) && !/\.m3u8/i.test(url)) {
-        await checkVideo(url, headers);
-        return { url, mime: "video/mp4", headers, expiresInSeconds: 1800 };
+        await checkVideo(url, ph);
+        return { url, mime: "video/mp4", headers: ph, expiresInSeconds: 1800 };
       }
-      await checkHls(url, headers);
-      return { url, mime: "application/vnd.apple.mpegurl", headers, expiresInSeconds: 1800 };
+      await checkHls(url, ph);
+      return { url, mime: "application/vnd.apple.mpegurl", headers: ph, expiresInSeconds: 1800 };
     } catch (e) { lastErr = e; }
   }
   throw new Error("resolve link malo: " + (lastErr && lastErr.message) + " " + cands[0].slice(0, 90));

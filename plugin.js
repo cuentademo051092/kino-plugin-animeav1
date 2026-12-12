@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.12 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.13 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -492,7 +492,10 @@ async function upnShareNew(origin, id, headers) {
       const ph2 = { "User-Agent": BROWSER_UA, Referer: pageUrl, Accept: "*/*" };
       let note = "";
       try {
-        const sr = await kino.fetch(pu.origin + "/api/stream?s=" + encodeURIComponent(tid), { headers: ph2 });
+        // the player registers the view first (answers 204, may set a cookie), then asks for the stream
+        const ph3 = Object.assign({}, ph2, { Origin: pu.origin, Accept: "application/json, text/plain, */*" });
+        try { await kino.fetch(pu.origin + "/api/view", { method: "POST", headers: ph3, body: { json: { s: tid } }, timeoutMs: 8000 }); } catch (_) {}
+        const sr = await kino.fetch(pu.origin + "/api/stream?s=" + encodeURIComponent(tid), { headers: ph3 });
         const st = String(await sr.text());
         let hit = findIn(st);
         if (!hit) {
@@ -504,7 +507,18 @@ async function upnShareNew(origin, id, headers) {
               for (const k of ["url", "file", "src", "stream", "playlist", "hls", "m3u8", "sources", "data"]) { const v = pick(o[k]); if (v) return v; }
               return "";
             };
-            const v = pick(JSON.parse(st));
+            const jj = JSON.parse(st);
+            let v = pick(jj);
+            if (!v) {
+              const walk = (o, key) => {
+                if (o == null) return "";
+                if (typeof o === "string") return (!/ads|poster|logo|font|image|icon/i.test(key || "") && (/^https?:\/\//.test(o) || /\.(m3u8|mp4)(\?|$)/i.test(o))) ? o : "";
+                if (typeof o !== "object") return "";
+                for (const k of Object.keys(o)) { if (/^ads/i.test(k) || /player_ui|settings/i.test(k)) continue; const r2 = walk(o[k], k); if (r2) return r2; }
+                return "";
+              };
+              v = walk(jj.data || jj, "");
+            }
             if (v) hit = resolveUrl(pu.origin + "/", v);
           } catch (_) {}
         }

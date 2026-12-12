@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.10 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.11 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -509,18 +509,19 @@ async function upnShareNew(origin, id, headers) {
           } catch (_) {}
         }
         if (hit) { cands.push(hit); playHeaders = { "User-Agent": BROWSER_UA, Referer: pu.origin + "/" }; }
-        else note = " STREAM " + sr.status + " " + st.slice(0, 160).replace(/\s+/g, " ");
+        else {
+          let sum = "";
+          try {
+            const jd = JSON.parse(st);
+            const d = (jd && jd.data) || jd || {};
+            sum = Object.keys(d).filter((k) => !/^ads/i.test(k)).map((k) => k + "=" + JSON.stringify(d[k]).slice(0, 140)).join(" ; ");
+            sum = "KEYS=" + Object.keys(d).join(",") + " | " + sum;
+          } catch (_) { sum = st.slice(0, 160); }
+          note = " STREAM " + sr.status + " " + sum.slice(0, 1400).replace(/\s+/g, " ");
+        }
       } catch (e) { note = " STREAM fallo " + (e && e.message); }
       if (!cands.length) {
-        let ctx = "";
-        try {
-          const sm = html.match(/<script[^>]+src=["']([^"']+\.js)["']/i);
-          const jr = await kino.fetch(resolveUrl(pageUrl, sm[1]), { headers: { "User-Agent": BROWSER_UA, Referer: pageUrl } });
-          const js = String(await jr.text());
-          const k1 = js.indexOf("/api/stream?s=");
-          const k2 = js.indexOf("/api/view");
-          ctx = " J1=" + js.slice(Math.max(0, k1 - 300), k1 + 220).replace(/\s+/g, " ") + " J2=" + js.slice(Math.max(0, k2 - 200), k2 + 200).replace(/\s+/g, " ");
-        } catch (e) { ctx = " ctx fallo " + (e && e.message); }
+        const ctx = "";
         throw new Error("turbo sin video id=" + tid + note + ctx);
       }
     }

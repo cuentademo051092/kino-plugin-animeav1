@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.11 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.12 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -517,9 +517,33 @@ async function upnShareNew(origin, id, headers) {
             sum = Object.keys(d).filter((k) => !/^ads/i.test(k)).map((k) => k + "=" + JSON.stringify(d[k]).slice(0, 140)).join(" ; ");
             sum = "KEYS=" + Object.keys(d).join(",") + " | " + sum;
           } catch (_) { sum = st.slice(0, 160); }
-          note = " STREAM " + sr.status + " " + sum.slice(0, 1400).replace(/\s+/g, " ");
+          note = " STREAM " + sr.status + " " + sum.slice(0, 90).replace(/\s+/g, " ");
         }
       } catch (e) { note = " STREAM fallo " + (e && e.message); }
+      if (!cands.length) {
+        // the stream reply has no link: try the other routes the player knows (/download/<id>, /api/view)
+        const probes = [
+          { n: "DL", u: pu.origin + "/download/" + tid, o: { method: "HEAD", redirect: "manual" } },
+          { n: "VW", u: pu.origin + "/api/view", o: { method: "POST", body: { json: { s: tid } } } },
+          { n: "VG", u: pu.origin + "/api/view?s=" + encodeURIComponent(tid), o: {} },
+        ];
+        for (const pr of probes) {
+          if (cands.length) break;
+          try {
+            const rr = await kino.fetch(pr.u, Object.assign({ headers: ph2, timeoutMs: 8000 }, pr.o));
+            const loc = (rr.headers && (rr.headers.location || "")) || "";
+            const ct = (rr.headers && rr.headers["content-type"]) || "";
+            let body = "";
+            if (pr.o.method !== "HEAD" && /json|text|xml|mpegurl/i.test(ct || "text")) body = String(await rr.text());
+            let h = loc ? resolveUrl(pr.u, loc) : findIn(body);
+            if (!h && body) {
+              try { const m = body.match(/"(?:url|file|src|stream|link|playlist)"\s*:\s*"([^"]+)"/i); if (m) h = resolveUrl(pu.origin + "/", m[1].replace(/\\\//g, "/")); } catch (_) {}
+            }
+            if (h) { cands.push(h); playHeaders = { "User-Agent": BROWSER_UA, Referer: pu.origin + "/" }; }
+            else note += " | " + pr.n + " " + rr.status + " " + ct.slice(0, 20) + " " + body.slice(0, 140).replace(/\s+/g, " ");
+          } catch (e) { note += " | " + pr.n + " fallo " + (e && e.message); }
+        }
+      }
       if (!cands.length) {
         const ctx = "";
         throw new Error("turbo sin video id=" + tid + note + ctx);

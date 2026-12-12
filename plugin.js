@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.7 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.8 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -466,14 +466,29 @@ async function upnShareNew(origin, id, headers) {
   const cands = [];
   if (/\.m3u8|\.mp4|\.txt(\?|$)/i.test(first) && !/\/#/.test(first)) cands.push(first);
   else {
-    // the url is a page: look inside for a playlist or a file
+    // the url is a page: look inside for a playlist or a file (follow one iframe level)
+    const findIn = (h) => {
+      const t = String(h).replace(/\\\//g, "/").replace(/&amp;/g, "&");
+      const m = t.match(/https?:[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
+      return m ? m[0] : "";
+    };
+    let pageUrl = first, html = "";
     try {
-      const pg = await kino.fetch(first, { headers });
-      const html = String(await pg.text());
-      const m = html.match(/https?:[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
-      if (m) cands.push(m[0].replace(/&amp;/g, "&"));
-      else throw new Error("sin video en " + first.slice(0, 60) + " len=" + html.length);
-    } catch (e) { throw new Error("resolve url=" + first.slice(0, 90) + " " + (e && e.message)); }
+      for (let hop = 0; hop < 2; hop++) {
+        const pg = await kino.fetch(pageUrl, { headers: Object.assign({}, headers, { Referer: hop ? first : origin + "/" }) });
+        html = String(await pg.text());
+        const f = findIn(html);
+        if (f) { cands.push(f); break; }
+        const fr = html.match(/<iframe[^>]+src=["']([^"']+)["']/i);
+        if (!fr) break;
+        pageUrl = resolveUrl(pageUrl, fr[1].replace(/&amp;/g, "&"));
+      }
+    } catch (e) { throw new Error("resolve url=" + first.slice(0, 60) + " fetch " + (e && e.message)); }
+    if (!cands.length) {
+      const k = html.search(/<script|<iframe|<video/i);
+      const body = html.slice(Math.max(0, k), Math.max(0, k) + 1500).replace(/\s+/g, " ");
+      throw new Error("resolve sin video en " + pageUrl.slice(0, 50) + " len=" + html.length + " BODY=" + body);
+    }
   }
   let lastErr;
   for (const url of cands) {

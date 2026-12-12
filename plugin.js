@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.14 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.15 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -451,167 +451,15 @@ function aesCbcDecryptHex(hex, keyText, ivText) {
 // and "source" (the same playlist on a bare IP). Both need the player's Referer.
 const UPN_KEY = "kiemtienmua911ca";
 const UPN_IV = "1234567890oiuytr";
-// New player flow (Dec 2026): GET /api/public/resolve?file1=<id>&host=<player host> with an
-// X-Forwarded-Host header answers JSON {url}. The old encrypted /api/v1/video stays as a fallback.
-async function upnShareNew(origin, id, headers) {
-  const hostname = origin.replace(/^https?:\/\//, "");
-  const api = origin + "/api/public/resolve?file1=" + encodeURIComponent(id) + "&host=" + encodeURIComponent(hostname);
-  const r = await kino.fetch(api, { headers: Object.assign({ "X-Forwarded-Host": hostname }, headers) });
-  const raw = String(await r.text());
-  if (!r.ok) throw new Error("resolve HTTP " + r.status + " " + raw.slice(0, 80).replace(/\s+/g, " "));
-  let j;
-  try { j = JSON.parse(raw); } catch (_) { throw new Error("resolve no-json " + raw.slice(0, 80).replace(/\s+/g, " ")); }
-  if (!j || !j.url) throw new Error("resolve sin url: " + raw.slice(0, 120).replace(/\s+/g, " "));
-  const first = resolveUrl(origin + "/", String(j.url));
-  const cands = [];
-  let playHeaders = null;
-  if (/\.m3u8|\.mp4|\.txt(\?|$)/i.test(first) && !/\/#/.test(first)) cands.push(first);
-  else {
-    // the url is a page: look inside for a playlist or a file (follow one iframe level)
-    const findIn = (h) => {
-      const t = String(h).replace(/\\\//g, "/").replace(/&amp;/g, "&");
-      const m = t.match(/https?:[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
-      return m ? m[0] : "";
-    };
-    let pageUrl = first, html = "";
-    try {
-      for (let hop = 0; hop < 2; hop++) {
-        const pg = await kino.fetch(pageUrl, { headers: Object.assign({}, headers, { Referer: hop ? first : origin + "/" }) });
-        html = String(await pg.text());
-        const f = findIn(html);
-        if (f) { cands.push(f); break; }
-        const fr = html.match(/<iframe[^>]+src=["']([^"']+)["']/i);
-        if (!fr) break;
-        pageUrl = resolveUrl(pageUrl, fr[1].replace(/&amp;/g, "&"));
-      }
-    } catch (e) { throw new Error("resolve url=" + first.slice(0, 60) + " fetch " + (e && e.message)); }
-    if (!cands.length) {
-      // turboembed is a single-page player (JW Player) that asks /api/stream?s=<id> for the playlist
-      const pu = new URL(pageUrl);
-      const tid = pu.pathname.replace(/^\/+|\/+$/g, "");
-      const ph2 = { "User-Agent": BROWSER_UA, Referer: pageUrl, Accept: "*/*" };
-      let note = "";
-      try {
-        // the player registers the view first (answers 204, may set a cookie), then asks for the stream
-        const ph3 = Object.assign({}, ph2, { Origin: pu.origin, Accept: "application/json, text/plain, */*" });
-        try { await kino.fetch(pu.origin + "/api/view", { method: "POST", headers: ph3, body: { json: { s: tid } }, timeoutMs: 8000 }); } catch (_) {}
-        const sr = await kino.fetch(pu.origin + "/api/stream?s=" + encodeURIComponent(tid), { headers: ph3 });
-        const st = String(await sr.text());
-        let hit = findIn(st);
-        if (!hit) {
-          try {
-            const pick = (o) => {
-              if (!o) return "";
-              if (typeof o === "string") return /^https?:|^\//.test(o) ? o : "";
-              if (Array.isArray(o)) { for (const it of o) { const v = pick(it); if (v) return v; } return ""; }
-              for (const k of ["url", "file", "src", "stream", "playlist", "hls", "m3u8", "sources", "data"]) { const v = pick(o[k]); if (v) return v; }
-              return "";
-            };
-            const jj = JSON.parse(st);
-            let v = pick(jj);
-            if (!v) {
-              const walk = (o, key) => {
-                if (o == null) return "";
-                if (typeof o === "string") return (!/ads|poster|logo|font|image|icon/i.test(key || "") && (/^https?:\/\//.test(o) || /\.(m3u8|mp4)(\?|$)/i.test(o))) ? o : "";
-                if (typeof o !== "object") return "";
-                for (const k of Object.keys(o)) { if (/^ads/i.test(k) || /player_ui|settings/i.test(k)) continue; const r2 = walk(o[k], k); if (r2) return r2; }
-                return "";
-              };
-              v = walk(jj.data || jj, "");
-            }
-            if (v) hit = resolveUrl(pu.origin + "/", v);
-          } catch (_) {}
-        }
-        if (hit) { cands.push(hit); playHeaders = { "User-Agent": BROWSER_UA, Referer: pu.origin + "/" }; }
-        else {
-          let sum = "";
-          try {
-            const jd = JSON.parse(st);
-            const d = (jd && jd.data) || jd || {};
-            sum = Object.keys(d).filter((k) => !/^ads/i.test(k)).map((k) => k + "=" + JSON.stringify(d[k]).slice(0, 140)).join(" ; ");
-            sum = "KEYS=" + Object.keys(d).join(",") + " | " + sum;
-          } catch (_) { sum = st.slice(0, 160); }
-          note = " STREAM " + sr.status + " " + sum.slice(0, 90).replace(/\s+/g, " ");
-        }
-      } catch (e) { note = " STREAM fallo " + (e && e.message); }
-      if (!cands.length) {
-        // the stream reply has no link: try the other routes the player knows (/download/<id>, /api/view)
-        const probes = [
-          { n: "DL", u: pu.origin + "/download/" + tid, o: { method: "HEAD", redirect: "manual" } },
-          { n: "VW", u: pu.origin + "/api/view", o: { method: "POST", body: { json: { s: tid } } } },
-          { n: "VG", u: pu.origin + "/api/view?s=" + encodeURIComponent(tid), o: {} },
-        ];
-        for (const pr of probes) {
-          if (cands.length) break;
-          try {
-            const rr = await kino.fetch(pr.u, Object.assign({ headers: ph2, timeoutMs: 8000 }, pr.o));
-            const loc = (rr.headers && (rr.headers.location || "")) || "";
-            const ct = (rr.headers && rr.headers["content-type"]) || "";
-            let body = "";
-            if (pr.o.method !== "HEAD" && /json|text|xml|mpegurl/i.test(ct || "text")) body = String(await rr.text());
-            let h = loc ? resolveUrl(pr.u, loc) : findIn(body);
-            if (!h && body) {
-              try { const m = body.match(/"(?:url|file|src|stream|link|playlist)"\s*:\s*"([^"]+)"/i); if (m) h = resolveUrl(pu.origin + "/", m[1].replace(/\\\//g, "/")); } catch (_) {}
-            }
-            if (h) { cands.push(h); playHeaders = { "User-Agent": BROWSER_UA, Referer: pu.origin + "/" }; }
-            else note += " | " + pr.n + " " + rr.status + " " + ct.slice(0, 20) + " " + body.slice(0, 140).replace(/\s+/g, " ");
-          } catch (e) { note += " | " + pr.n + " fallo " + (e && e.message); }
-        }
-      }
-      if (!cands.length) {
-        const ctx = "";
-        throw new Error("turbo sin video id=" + tid + note + ctx);
-      }
-    }
-  }
-  let lastErr;
-  const ph = playHeaders || headers;
-  for (const url of cands) {
-    try {
-      // look at the first bytes to know what the link really is (a playlist, an mp4, or something else)
-      const pr = await kino.fetch(url, { headers: Object.assign({ Range: "bytes=0-1023" }, ph), timeoutMs: 8000 });
-      if (pr.status !== 200 && pr.status !== 206) throw new Error("HTTP " + pr.status);
-      const ct = String((pr.headers && pr.headers["content-type"]) || "");
-      let kind = "", peek = "";
-      if (/mpegurl|text|json|html|xml/i.test(ct)) {
-        const tx = String(await pr.text());
-        peek = tx.slice(0, 50).replace(/\s+/g, " ");
-        if (tx.indexOf("#EXTM3U") >= 0) kind = "hls";
-      } else {
-        const bin = atob(String(await pr.base64()));
-        peek = "hex:" + Array.from(bin.slice(0, 12)).map((c) => c.charCodeAt(0).toString(16).padStart(2, "0")).join("");
-        if (bin.slice(4, 8) === "ftyp") kind = "mp4";
-        else if (bin.slice(0, 7) === "#EXTM3U") kind = "hls";
-      }
-      if (kind === "hls") {
-        await checkHls(url, ph);
-        return { url, mime: "application/vnd.apple.mpegurl", headers: ph, expiresInSeconds: 1800 };
-      }
-      if (kind === "mp4") {
-        return { url, mime: "video/mp4", headers: ph, expiresInSeconds: 1800 };
-      }
-      throw new Error("tipo raro ct=" + ct.slice(0, 30) + " " + peek + " url=" + url.slice(0, 110));
-    } catch (e) { lastErr = e; kino.log("animeav1 upnshare candidate:", e && e.message); }
-  }
-  throw new Error("resolve link malo: " + (lastErr && lastErr.message) + " " + cands[0].slice(0, 90));
-}
-
 async function fromUpnShare(embedUrl) {
   const id = (String(embedUrl).split("#")[1] || "").replace(/^\//, "");
   const om = String(embedUrl).match(/^https?:\/\/[^\/#?]+/);
   if (!id || !om) throw new Error("upnshare: bad embed url");
   const origin = om[0];
   const headers = { Referer: origin + "/", "User-Agent": BROWSER_UA };
-  let newErr = "";
-  try {
-    return await upnShareNew(origin, id, headers);
-  } catch (e) {
-    newErr = (e && e.message) || String(e);
-    kino.log("animeav1 upnshare new flow failed:", newErr);
-  }
   const api = origin + "/api/v1/video?id=" + encodeURIComponent(id) + "&w=1920&h=1080&r=" + encodeURIComponent(BASE + "/");
   const r = await kino.fetch(api, { headers });
-  if (!r.ok) throw new Error("upnshare: " + newErr + " | old api HTTP " + r.status);
+  if (!r.ok) throw new Error("upnshare api HTTP " + r.status);
   let info;
   try {
     info = JSON.parse(aesCbcDecryptHex(await r.text(), UPN_KEY, UPN_IV));

@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.0 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.2 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -459,7 +459,11 @@ async function fromUpnShare(embedUrl) {
   const headers = { Referer: origin + "/", "User-Agent": BROWSER_UA };
   const api = origin + "/api/v1/video?id=" + encodeURIComponent(id) + "&w=1920&h=1080&r=" + encodeURIComponent(BASE + "/");
   const r = await kino.fetch(api, { headers });
-  if (!r.ok) throw new Error("upnshare api HTTP " + r.status);
+  if (!r.ok) {
+    let body = "";
+    try { body = String(await r.text()).slice(0, 100).replace(/\s+/g, " "); } catch (_) {}
+    throw new Error("upnshare api HTTP " + r.status + " | embed=" + String(embedUrl).slice(0, 140) + " | api=" + api.slice(0, 200) + " | body=" + body);
+  }
   let info;
   try {
     info = JSON.parse(aesCbcDecryptHex(await r.text(), UPN_KEY, UPN_IV));

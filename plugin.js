@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.6 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.7 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -451,27 +451,60 @@ function aesCbcDecryptHex(hex, keyText, ivText) {
 // and "source" (the same playlist on a bare IP). Both need the player's Referer.
 const UPN_KEY = "kiemtienmua911ca";
 const UPN_IV = "1234567890oiuytr";
+// New player flow (Dec 2026): GET /api/public/resolve?file1=<id>&host=<player host> with an
+// X-Forwarded-Host header answers JSON {url}. The old encrypted /api/v1/video stays as a fallback.
+async function upnShareNew(origin, id, headers) {
+  const hostname = origin.replace(/^https?:\/\//, "");
+  const api = origin + "/api/public/resolve?file1=" + encodeURIComponent(id) + "&host=" + encodeURIComponent(hostname);
+  const r = await kino.fetch(api, { headers: Object.assign({ "X-Forwarded-Host": hostname }, headers) });
+  const raw = String(await r.text());
+  if (!r.ok) throw new Error("resolve HTTP " + r.status + " " + raw.slice(0, 80).replace(/\s+/g, " "));
+  let j;
+  try { j = JSON.parse(raw); } catch (_) { throw new Error("resolve no-json " + raw.slice(0, 80).replace(/\s+/g, " ")); }
+  if (!j || !j.url) throw new Error("resolve sin url: " + raw.slice(0, 120).replace(/\s+/g, " "));
+  const first = resolveUrl(origin + "/", String(j.url));
+  const cands = [];
+  if (/\.m3u8|\.mp4|\.txt(\?|$)/i.test(first) && !/\/#/.test(first)) cands.push(first);
+  else {
+    // the url is a page: look inside for a playlist or a file
+    try {
+      const pg = await kino.fetch(first, { headers });
+      const html = String(await pg.text());
+      const m = html.match(/https?:[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
+      if (m) cands.push(m[0].replace(/&amp;/g, "&"));
+      else throw new Error("sin video en " + first.slice(0, 60) + " len=" + html.length);
+    } catch (e) { throw new Error("resolve url=" + first.slice(0, 90) + " " + (e && e.message)); }
+  }
+  let lastErr;
+  for (const url of cands) {
+    try {
+      if (/\.mp4/i.test(url) && !/\.m3u8/i.test(url)) {
+        await checkVideo(url, headers);
+        return { url, mime: "video/mp4", headers, expiresInSeconds: 1800 };
+      }
+      await checkHls(url, headers);
+      return { url, mime: "application/vnd.apple.mpegurl", headers, expiresInSeconds: 1800 };
+    } catch (e) { lastErr = e; }
+  }
+  throw new Error("resolve link malo: " + (lastErr && lastErr.message) + " " + cands[0].slice(0, 90));
+}
+
 async function fromUpnShare(embedUrl) {
   const id = (String(embedUrl).split("#")[1] || "").replace(/^\//, "");
   const om = String(embedUrl).match(/^https?:\/\/[^\/#?]+/);
   if (!id || !om) throw new Error("upnshare: bad embed url");
   const origin = om[0];
   const headers = { Referer: origin + "/", "User-Agent": BROWSER_UA };
+  let newErr = "";
+  try {
+    return await upnShareNew(origin, id, headers);
+  } catch (e) {
+    newErr = (e && e.message) || String(e);
+    kino.log("animeav1 upnshare new flow failed:", newErr);
+  }
   const api = origin + "/api/v1/video?id=" + encodeURIComponent(id) + "&w=1920&h=1080&r=" + encodeURIComponent(BASE + "/");
   const r = await kino.fetch(api, { headers });
-  if (!r.ok) {
-    let body = "";
-    try { body = String(await r.text()).slice(0, 100).replace(/\s+/g, " "); } catch (_) {}
-    let found = "";
-    try {
-      const pg = await kino.fetch(origin + "/", { headers });
-      const html = String(await pg.text());
-      const k = html.indexOf("/api/public/resolve");
-      const code = k >= 0 ? html.slice(Math.max(0, k - 1100), k + 500).replace(/\s+/g, " ") : "sin resolve; len=" + html.length;
-      found = " | CODE=" + code;
-    } catch (e) { found = " | diag fallo " + (e && e.message); }
-    throw new Error("upnshare api HTTP " + r.status + found);
-  }
+  if (!r.ok) throw new Error("upnshare: " + newErr + " | old api HTTP " + r.status);
   let info;
   try {
     info = JSON.parse(aesCbcDecryptHex(await r.text(), UPN_KEY, UPN_IV));

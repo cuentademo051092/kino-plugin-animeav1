@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.8 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.9 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -485,9 +485,25 @@ async function upnShareNew(origin, id, headers) {
       }
     } catch (e) { throw new Error("resolve url=" + first.slice(0, 60) + " fetch " + (e && e.message)); }
     if (!cands.length) {
-      const k = html.search(/<script|<iframe|<video/i);
-      const body = html.slice(Math.max(0, k), Math.max(0, k) + 1500).replace(/\s+/g, " ");
-      throw new Error("resolve sin video en " + pageUrl.slice(0, 50) + " len=" + html.length + " BODY=" + body);
+      // the page is a single-page player: read its script and report the api paths it calls
+      let diag = "";
+      try {
+        const sm = html.match(/<script[^>]+src=["']([^"']+\.js)["']/i);
+        if (sm) {
+          const jsUrl = resolveUrl(pageUrl, sm[1]);
+          const jr = await kino.fetch(jsUrl, { headers: { "User-Agent": BROWSER_UA, Referer: pageUrl } });
+          const js = String(await jr.text());
+          const paths = [];
+          const re = /["'`](\/[A-Za-z0-9_\-\/.]*(?:api|source|video|stream|embed|player|get|play)[A-Za-z0-9_\-\/.?=&${}]*)["'`]/gi;
+          let m;
+          while ((m = re.exec(js)) && paths.length < 14) if (paths.indexOf(m[1]) < 0) paths.push(m[1]);
+          const ctx = [];
+          const re2 = /fetch\(/g;
+          while ((m = re2.exec(js)) && ctx.length < 4) ctx.push(js.slice(m.index, m.index + 130).replace(/\s+/g, " "));
+          diag = " JS=" + sm[1] + " len=" + js.length + " PATHS=" + paths.join(" ") + " FETCH=" + ctx.join(" ## ");
+        } else diag = " sin script";
+      } catch (e) { diag = " diag fallo " + (e && e.message); }
+      throw new Error("resolve sin video en " + pageUrl.slice(0, 50) + diag);
     }
   }
   let lastErr;

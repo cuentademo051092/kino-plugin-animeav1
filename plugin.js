@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.3 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.4 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -465,19 +465,15 @@ async function fromUpnShare(embedUrl) {
     let found = "";
     try {
       const pg = await kino.fetch(origin + "/", { headers });
-      const html = await pg.text();
-      const srcs = (html.match(/src=["']([^"']+\.js[^"']*)["']/g) || []).map((x) => x.replace(/^src=["']|["']$/g, "")).slice(0, 3);
-      const apis = new Set();
-      for (const sp of srcs) {
-        try {
-          const js = await (await kino.fetch(new URL(sp, origin + "/").href, { headers })).text();
-          (js.match(/["'`]\/?api\/[A-Za-z0-9_\/\-\.\?=&]{2,60}/g) || []).forEach((m) => apis.add(m.slice(1)));
-          (js.match(/["'`]\/(?:v1|v2|player|stream|source|info|video)[A-Za-z0-9_\/\-\.\?=&]{2,50}/g) || []).slice(0, 8).forEach((m) => apis.add(m.slice(1)));
-        } catch (_) {}
-      }
-      found = " | pagina=" + pg.status + " scripts=" + srcs.join(",").slice(0, 120) + " | apis=" + Array.from(apis).slice(0, 14).join(" ").slice(0, 420);
+      const html = String(await pg.text());
+      const tags = (html.match(/<script[^>]*>/gi) || []).map((x) => x.slice(0, 110)).slice(0, 5).join(" ");
+      const hits = [];
+      const re = /(fetch\(|\/api\/|XMLHttpRequest|\.json\b|\/v1\/|\/player\/|\/stream)/g;
+      let m;
+      while ((m = re.exec(html)) && hits.length < 6) hits.push(html.slice(Math.max(0, m.index - 40), m.index + 90).replace(/\s+/g, " "));
+      found = " | len=" + html.length + " tags=" + tags + " | hits=" + hits.join(" ## ").slice(0, 700);
     } catch (e) { found = " | diag fallo " + (e && e.message); }
-    throw new Error("upnshare api HTTP " + r.status + " | api=" + api.slice(0, 90) + found);
+    throw new Error("upnshare api HTTP " + r.status + found);
   }
   let info;
   try {

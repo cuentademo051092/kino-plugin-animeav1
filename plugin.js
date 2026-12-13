@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.17 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.18 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -509,25 +509,7 @@ async function fromUpnShare(embedUrl) {
   const headers = { Referer: origin + "/", "User-Agent": BROWSER_UA };
   const api = origin + "/api/v1/video?id=" + encodeURIComponent(id) + "&w=1920&h=1080&r=" + encodeURIComponent(BASE + "/");
   const r = await kino.fetch(api, { headers });
-  if (!r.ok) {
-    // DIAG v1.7.17: old API is gone; show what the new player API holds (values, not just keys).
-    let diag = "";
-    try {
-      const host = origin.replace(/^https?:\/\//, "");
-      const rr = await kino.fetch(origin + "/api/public/resolve?file1=" + encodeURIComponent(id) + "&host=" + encodeURIComponent(host), { headers: { Referer: origin + "/", "User-Agent": BROWSER_UA, "X-Forwarded-Host": host } });
-      const j = await rr.json();
-      const turbo = j && j.url;
-      const code = String(turbo || "").split("/").pop();
-      const tb = String(turbo).match(/^https?:\/\/[^\/]+/)[0];
-      const sr = await kino.fetch(tb + "/api/stream?s=" + encodeURIComponent(code), { headers: { Referer: tb + "/", "User-Agent": BROWSER_UA } });
-      const sj = await sr.json();
-      const cut = (k) => k + "=" + JSON.stringify(sj[k]).slice(0, 160);
-      diag = " | TURBO " + turbo + " | " + ["settings", "download", "slide", "player_ui", "subtitles"].map(cut).join(" | ");
-    } catch (e) {
-      diag = " | diag err " + (e && e.message);
-    }
-    throw new Error("upnshare api HTTP " + r.status + diag);
-  }
+  if (!r.ok) throw new Error("upnshare api HTTP " + r.status);
   let info;
   try {
     info = JSON.parse(aesCbcDecryptHex(await r.text(), UPN_KEY, UPN_IV));
@@ -549,6 +531,31 @@ async function fromUpnShare(embedUrl) {
     }
   }
   throw lastErr || new Error("upnshare: no playable link");
+}
+
+// Any other server the site offers (HLS, Byse, ...): use the link directly if it is a playlist or
+// mp4, otherwise open the page and look for one. If nothing is found, the error shows what the page is.
+async function fromOther(embedUrl) {
+  const headers = { Referer: BASE + "/", "User-Agent": BROWSER_UA };
+  const u = String(embedUrl);
+  const kindOf = (x) => (/\.m3u8(\?|$)/i.test(x) ? "hls" : /\.mp4(\?|$)/i.test(x) ? "mp4" : "");
+  let found = kindOf(u) ? u : "";
+  let tail = "";
+  if (!found) {
+    const r = await kino.fetch(u, { headers, timeoutMs: 9000 });
+    const html = await r.text();
+    const m = html.replace(/\\\//g, "/").match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
+    if (m) found = m[0];
+    else tail = " HTTP " + r.status + " ct=" + ((r.headers && r.headers["content-type"]) || "?") + " len=" + html.length + " " + html.replace(/\s+/g, " ").slice(0, 140);
+  }
+  if (!found) throw new Error("other: no link in " + u.slice(0, 80) + tail);
+  const h2 = { Referer: (u.match(/^https?:\/\/[^\/]+/) || [""])[0] + "/", "User-Agent": BROWSER_UA };
+  if (kindOf(found) === "hls") {
+    await checkHls(found, h2);
+    return { url: found, mime: "application/vnd.apple.mpegurl", headers: h2, expiresInSeconds: 1800 };
+  }
+  await checkVideo(found, h2);
+  return { url: found, headers: h2 };
 }
 
 const RESOLVERS = {
@@ -615,15 +622,16 @@ export async function resolve(ref) {
   const started = Date.now();
 
   for (const lang of langs) {
-    const list = (embeds[lang] || []).filter((e) => e && e.url && RESOLVERS[e.server]);
-    list.sort((a, b) => order.indexOf(a.server) - order.indexOf(b.server));
+    const list = (embeds[lang] || []).filter((e) => e && e.url);
+    kino.log("animeav1 offers", lang, list.map((e) => e.server + "=" + String(e.url).slice(0, 70)).join(" ; "));
+    list.sort((a, b) => { const ia = order.indexOf(a.server), ib = order.indexOf(b.server); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
     for (const e of list) {
       if (Date.now() - started > RESOLVE_BUDGET_MS) {
         failures.push(`${lang}/${e.server}: skipped, out of time`);
         continue;
       }
       try {
-        return await RESOLVERS[e.server](e.url);
+        return await (RESOLVERS[e.server] || fromOther)(e.url);
       } catch (err) {
         if (err && err.code === "host_not_allowed") failures.push(`${lang}/${e.server}: host rejected`);
         else failures.push(`${lang}/${e.server}: ${err && err.message}`);

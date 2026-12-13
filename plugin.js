@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.8.0 (código de la 1.7.21 + pantalla propia estilo Megaplay)
+// AnimeAV1 for Kino — v1.8.1 (código de la 1.7.21 + pantalla propia estilo Megaplay)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -875,24 +875,31 @@ async function scrLoad(tab) {
     })
   );
   if (rows.length === 0) throw kino.error("unavailable", "screen: no rows for tab " + tab);
-  const slides = [];
+  const cands = [];
   const seen = new Set();
   for (const row of rows) {
     for (const it of row.items) {
-      if (slides.length >= SCR_MAX_SLIDES) break;
+      if (cands.length >= SCR_MAX_SLIDES * 3) break;
       if (seen.has(it.id) || !it.backdrop || !it.overview) continue;
       seen.add(it.id);
-      const text = String(it.overview);
-      slides.push({
-        id: it.id,
-        ref: it.ref,
-        kind: it.kind,
-        title: it.title,
-        image: it.backdrop,
-        text: text.length <= 160 ? text : text.slice(0, 159).trimEnd() + "…",
-      });
+      cands.push(it);
     }
   }
+  // Solo entran al banner los que tienen imagen de fondo de verdad (si no, sale negro).
+  const okFlags = await Promise.all(cands.map((it) => hasBackdrop(it).catch(() => false)));
+  const slides = [];
+  cands.forEach((it, i) => {
+    if (!okFlags[i] || slides.length >= SCR_MAX_SLIDES) return;
+    const text = String(it.overview);
+    slides.push({
+      id: it.id,
+      ref: it.ref,
+      kind: it.kind,
+      title: it.title,
+      image: it.backdrop,
+      text: text.length <= 160 ? text : text.slice(0, 159).trimEnd() + "\u2026",
+    });
+  });
   const rails = rows.map((r) => ({
     id: r.id,
     title: r.title,
@@ -939,7 +946,7 @@ const scrSlide = (s) => {
   const toTitle = { go: { title: { ref: s.ref, kind: s.kind, id: s.id, title: s.title } } };
   const first =
     s.kind === "movie"
-      ? { type: "ElevatedButton", key: "watch-" + s.id, labelText: "Ver", labelTextEn: "Watch", icon: "play", onPressed: { go: { play: { ref: s.ref, kind: "movie", id: s.id, title: s.title } } } }
+      ? { type: "ElevatedButton", key: "watch-" + s.id, labelText: "Ver película", labelTextEn: "Watch movie", icon: "play", onPressed: { go: { play: { ref: s.ref, kind: "movie", id: s.id, title: s.title } } } }
       : { type: "ElevatedButton", key: "watch-" + s.id, labelText: "Ver episodios", labelTextEn: "Episodes", icon: "play", onPressed: toTitle };
   return {
     type: "heroCard",
@@ -948,7 +955,7 @@ const scrSlide = (s) => {
     title: s.title,
     text: s.text,
     image: s.image,
-    buttons: [first, { type: "TextButton", key: "info-" + s.id, labelText: "Más información", labelTextEn: "More info", onPressed: toTitle }],
+    buttons: [first],
   };
 };
 

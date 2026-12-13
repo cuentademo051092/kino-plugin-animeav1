@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.18 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.19 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -558,12 +558,30 @@ async function fromOther(embedUrl) {
   return { url: found, headers: h2 };
 }
 
+// HLS server (player.zilla-networks.com): the embed page /play/<32 hex> only starts a JW Player on
+// https://player.zilla-networks.com/m3u8/<same id>. That playlist is fragmented MP4 whose parts are
+// named *.html, so the checks are done on the playlist and the first part only.
+async function fromZilla(embedUrl) {
+  const m = String(embedUrl).match(/^(https?:\/\/[^\/]+)\/play\/([0-9a-fA-F]{32})/);
+  if (!m) throw new Error("hls: bad embed url " + String(embedUrl).slice(0, 80));
+  const origin = m[1];
+  const headers = { Referer: origin + "/play/" + m[2], Origin: origin, "User-Agent": BROWSER_UA };
+  const url = origin + "/m3u8/" + m[2];
+  try {
+    await checkHls(url, headers);
+  } catch (e) {
+    throw new Error("hls: " + (e && e.message) + " (" + url.slice(-40) + ")");
+  }
+  return { url: url, mime: "application/vnd.apple.mpegurl", headers: headers, expiresInSeconds: 1800 };
+}
+
 const RESOLVERS = {
   Voe: fromVoe,
   MP4Upload: fromMp4Upload,
   YourUpload: fromYourUpload,
   StreamTape: fromStreamTape,
   UPNShare: fromUpnShare,
+  HLS: fromZilla,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -588,8 +606,10 @@ const SERVER_KEYS = {
   yourupload: "YourUpload",
   streamtape: "StreamTape",
   upnshare: "UPNShare",
+  hls: "HLS",
+  byse: "Byse",
 };
-const DEFAULT_ORDER = ["Voe", "UPNShare", "MP4Upload", "YourUpload", "StreamTape"];
+const DEFAULT_ORDER = ["Voe", "UPNShare", "MP4Upload", "YourUpload", "StreamTape", "HLS", "Byse"];
 
 function serverOrder() {
   const first = SERVER_KEYS[kino.config.get("servidor")];
@@ -624,7 +644,8 @@ export async function resolve(ref) {
   for (const lang of langs) {
     const list = (embeds[lang] || []).filter((e) => e && e.url);
     kino.log("animeav1 offers", lang, list.map((e) => e.server + "=" + String(e.url).slice(0, 70)).join(" ; "));
-    list.sort((a, b) => { const ia = order.indexOf(a.server), ib = order.indexOf(b.server); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+    const low = order.map((x) => x.toLowerCase());
+    list.sort((a, b) => { const ia = low.indexOf(String(a.server).toLowerCase()), ib = low.indexOf(String(b.server).toLowerCase()); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
     for (const e of list) {
       if (Date.now() - started > RESOLVE_BUDGET_MS) {
         failures.push(`${lang}/${e.server}: skipped, out of time`);

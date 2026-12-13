@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.21 (= código de la 1.7.15 limpia) (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.8.0 (código de la 1.7.21 + pantalla propia estilo Megaplay)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -845,4 +845,249 @@ export async function browse(ref, cursor) {
     items: dedupe(res.items).slice(0, PAGE_LIMIT),
     next: page < res.totalPages ? String(page + 1) : undefined,
   };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pantalla propia (v1.8.0, capacidad "screen"): barra con logo y pestañas, banner con botones y
+// filas con "Ver más". Solo la dibuja; los datos salen de las mismas filas que usa section().
+// Una Kino sin "screen" ignora esto y sigue con section() como antes.
+
+const SCR_ICON = "data:image/png;base64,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";
+const SCR_MAX_SLIDES = 6;
+const SCR_RAIL_ITEMS = 24;
+const SCR_POLL_MS = 1200;
+const scrMemo = new Map();
+
+const scrCard = (it) => {
+  const c = { id: it.id, ref: it.ref, title: it.title, kind: it.kind, poster: it.poster };
+  if (it.year) c.year = it.year;
+  return c;
+};
+
+async function scrLoad(tab) {
+  const rowsRaw = await Promise.all(defsForTab(tab).map(buildRow));
+  const rows = rowsRaw.filter(Boolean);
+  await Promise.all(
+    rows.map(async (row, i) => {
+      try {
+        row.items = await withVerifiedBackdrops(row.items, i === 0 ? 8 : 4);
+      } catch (_) {}
+    })
+  );
+  if (rows.length === 0) throw kino.error("unavailable", "screen: no rows for tab " + tab);
+  const slides = [];
+  const seen = new Set();
+  for (const row of rows) {
+    for (const it of row.items) {
+      if (slides.length >= SCR_MAX_SLIDES) break;
+      if (seen.has(it.id) || !it.backdrop || !it.overview) continue;
+      seen.add(it.id);
+      const text = String(it.overview);
+      slides.push({
+        id: it.id,
+        ref: it.ref,
+        kind: it.kind,
+        title: it.title,
+        image: it.backdrop,
+        text: text.length <= 160 ? text : text.slice(0, 159).trimEnd() + "…",
+      });
+    }
+  }
+  const rails = rows.map((r) => ({
+    id: r.id,
+    title: r.title,
+    ref: r.ref,
+    items: r.items.slice(0, tab === "generos" ? 10 : SCR_RAIL_ITEMS).map(scrCard),
+  }));
+  const data = { slides, rails };
+  scrMemo.set(tab, data);
+  return data;
+}
+
+const scrLogo = () => ({
+  type: "Row",
+  key: "logo",
+  gap: 12,
+  crossAxisAlignment: "center",
+  children: [
+    {
+      type: "Image",
+      key: "logoIcon",
+      url: SCR_ICON,
+      aspect: "1:1",
+      fit: "contain",
+      h: 32,
+      width: 32,
+      alt: "AnimeAV1",
+      altEn: "AnimeAV1",
+      fallback: { type: "Icon", name: "movie" },
+    },
+    { type: "Text", key: "logoText", text: "AnimeAV1", textEn: "AnimeAV1", style: "h4", bold: true },
+  ],
+});
+
+const scrTabBar = (active) => ({
+  type: "TabBar",
+  key: "tabs",
+  divider: false,
+  value: active,
+  onChanged: "tab",
+  tabs: SECTION_TABS.map((t) => ({ value: t.id, label: t.label, labelEn: t.label })),
+});
+
+const scrSlide = (s) => {
+  const toTitle = { go: { title: { ref: s.ref, kind: s.kind, id: s.id, title: s.title } } };
+  const first =
+    s.kind === "movie"
+      ? { type: "ElevatedButton", key: "watch-" + s.id, labelText: "Ver", labelTextEn: "Watch", icon: "play", onPressed: { go: { play: { ref: s.ref, kind: "movie", id: s.id, title: s.title } } } }
+      : { type: "ElevatedButton", key: "watch-" + s.id, labelText: "Ver episodios", labelTextEn: "Episodes", icon: "play", onPressed: toTitle };
+  return {
+    type: "heroCard",
+    key: "slide-" + s.id,
+    h: { compact: 200, expanded: 240 },
+    title: s.title,
+    text: s.text,
+    image: s.image,
+    buttons: [first, { type: "TextButton", key: "info-" + s.id, labelText: "Más información", labelTextEn: "More info", onPressed: toTitle }],
+  };
+};
+
+const scrHero = (slides) =>
+  slides.length === 1
+    ? scrSlide(slides[0])
+    : { type: "PageView", key: "hero" + slides.length, autoPlayMs: 6000, children: slides.map(scrSlide) };
+
+const scrRail = (r) => ({
+  type: "Column",
+  key: "rail-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"),
+  gap: 8,
+  children: [
+    {
+      type: "Row",
+      key: "rail-h-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"),
+      crossAxisAlignment: "center",
+      children: [
+        { type: "Text", style: "h4", flex: 1, text: r.title, textEn: r.title },
+        ...(r.ref
+          ? [{ type: "TextButton", key: "more-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"), labelText: "Ver más", labelTextEn: "See more", onPressed: { go: { browse: { ref: r.ref, title: r.title } } } }]
+          : []),
+      ],
+    },
+    {
+      type: "SingleChildScrollView",
+      key: "rail-s-" + String(r.id).replace(/[^A-Za-z0-9_-]/g, "_"),
+      direction: "horizontal",
+      children: [
+        {
+          type: "Row",
+          gap: 12,
+          children: r.items.map((c) => ({ type: "titleCard", key: "c-" + r.id + "-" + c.id, size: "medium", item: c })),
+        },
+      ],
+    },
+  ],
+});
+
+const scrSkeleton = () => [
+  { type: "Skeleton", key: "heroSkeleton", shape: "block", height: { compact: 200, expanded: 320 } },
+  ...[1, 2].map((n) => ({
+    type: "Column",
+    key: "skel" + n,
+    gap: 8,
+    children: [
+      { type: "Skeleton", shape: "line", width: 120 },
+      { type: "Row", gap: 12, children: [1, 2, 3, 4].map((i) => ({ type: "Skeleton", shape: "card", key: "sk" + n + "c" + i, flex: 1 })) },
+    ],
+  })),
+];
+
+function scrView(ctx) {
+  const st = ctx && ctx.state && typeof ctx.state === "object" ? ctx.state : {};
+  const tab = SECTION_TABS.some((t) => t.id === st.tab) ? st.tab : "inicio";
+  const tv = !!ctx && ctx.device === "tv";
+  const data = scrMemo.get(tab) || null;
+  const failed = !!(st.failed && st.failed[tab]);
+  const body = [];
+  let banner = null;
+  if (data) {
+    if (data.slides.length > 0) banner = scrHero(data.slides);
+    for (const r of data.rails) body.push(scrRail(r));
+  } else if (failed) {
+    body.push({
+      type: "MaterialBanner",
+      key: "loadFailed",
+      role: "error",
+      text: "No se pudo cargar. Revisa tu internet.",
+      textEn: "Could not load. Check your connection.",
+      action: { label: "Reintentar", labelEn: "Retry", onTap: "retry" },
+    });
+  } else {
+    const sk = scrSkeleton();
+    banner = sk.shift();
+    body.push(...sk);
+  }
+  return {
+    type: "Scaffold",
+    appBar: {
+      type: "AppBar",
+      mergeWithKinoBar: true,
+      dense: true,
+      divider: false,
+      leading: { type: "IconButton", key: "close", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", tooltip: "Atrás", tooltipEn: "Back", onPressed: { go: { close: true } } },
+      title: tv ? { type: "Row", key: "titleRow", gap: 24, crossAxisAlignment: "center", children: [scrLogo(), scrTabBar(tab)] } : scrLogo(),
+    },
+    body: {
+      type: "Column",
+      key: "page",
+      children: [
+        ...(tv ? [] : [{ type: "Column", key: "tabsRow", padding: { compact: 0, expanded: 24 }, children: [scrTabBar(tab)] }]),
+        {
+          type: "SingleChildScrollView",
+          key: "browse-" + tab,
+          flex: 1,
+          children: [...(banner ? [banner] : []), { type: "Column", padding: { compact: 12, expanded: 24 }, gap: 16, children: body }],
+        },
+      ],
+    },
+    ...(!data && !failed ? { every: { ms: SCR_POLL_MS, event: "tick" } } : {}),
+  };
+}
+
+const scrEvents = {
+  tab({ value, arg }) {
+    const tab = SECTION_TABS.some((t) => t.id === value) ? value : SECTION_TABS.some((t) => t.id === arg) ? arg : null;
+    return tab ? { state: { tab } } : null;
+  },
+  async tick({ state }) {
+    const tab = SECTION_TABS.some((t) => t.id === state.tab) ? state.tab : "inicio";
+    if (scrMemo.has(tab)) return { state: { v: Date.now() } };
+    const failed = Object.assign({}, state.failed || {});
+    try {
+      await scrLoad(tab);
+      delete failed[tab];
+    } catch (e) {
+      kino.log("animeav1 screen", tab, "failed:", e && e.message);
+      failed[tab] = true;
+    }
+    return { state: { failed, v: Date.now() } };
+  },
+  retry({ state }) {
+    const tab = SECTION_TABS.some((t) => t.id === state.tab) ? state.tab : "inicio";
+    const failed = Object.assign({}, state.failed || {});
+    delete failed[tab];
+    scrMemo.delete(tab);
+    return { state: { failed } };
+  },
+};
+
+export async function screen(ctx) {
+  await null;
+  return scrView(ctx && typeof ctx === "object" ? ctx : {});
+}
+
+export async function screenEvent(ev) {
+  await null;
+  const e = ev && typeof ev === "object" ? ev : {};
+  const h = Object.prototype.hasOwnProperty.call(scrEvents, e.name) ? scrEvents[e.name] : null;
+  return h ? (await h({ ...e, state: e.state || {} })) ?? null : null;
 }

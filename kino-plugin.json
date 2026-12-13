@@ -1,7 +1,7 @@
 {
   "id": "animeav1",
   "name": "AnimeAV1",
-  "version": "1.7.21",
+  "version": "1.8.0",
   "apiVersion": 9,
   "entry": "plugin.js",
   "description": "Anime en español latino (y subtitulado si no hay) desde animeav1.com, con catálogo en Inicio y Categorías. Prueba Voe, UPNShare, MP4Upload, YourUpload y StreamTape hasta encontrar uno que reproduzca.",
@@ -89,5 +89,39 @@
       ]
     }
   ],
-  "icon": "icon.png"
+  "icon": "icon.png",
+  "theme": {
+    "accent": "#7355E6",
+    "onAccent": "#FFFFFF",
+    "background": "#0B0B12",
+    "surface": "#171726",
+    "highlight": "#C9BBFF"
+  },
+  "enhancements": {
+    "14": {
+      "capabilities": [
+        "screen"
+      ],
+      "screen": {
+        "label": "AnimeAV1",
+        "labelEn": "AnimeAV1",
+        "icon": "movie",
+        "menuOpens": "screen",
+        "opensFrom": [
+          "menu",
+          "settings"
+        ],
+        "settingsButton": {
+          "label": "Abrir AnimeAV1",
+          "labelEn": "Open AnimeAV1"
+        },
+        "settingsIn": "both"
+      }
+    },
+    "19": {
+      "capabilities": [
+        "screen"
+      ]
+    }
+  }
 }

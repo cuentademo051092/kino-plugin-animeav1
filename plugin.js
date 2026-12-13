@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.15 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.17 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -234,13 +234,63 @@ function voeSourceFrom(html) {
 
 // Voe: voe.sx answers with a JS redirect to a mirror domain that rotates now and then; the
 // mirror holds the player. The HLS lives on a CDN whose domain rotates too (hence streamHosts).
+// Sometimes Voe shows "Confirm you're human" (ALTCHA): a PBKDF2 proof of work, solved here.
+function decodeHtmlAttr(s) {
+  return String(s).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+}
+function altchaSolve(p) {
+  const prefix = String(p.keyPrefix || "");
+  const cost = Number(p.cost) || 0;
+  const keyLen = Number(p.keyLength) || 32;
+  const alg = /512/.test(p.algorithm || "") ? "sha512" : /1\b/.test(p.algorithm || "") ? "sha1" : "sha256";
+  if (!cost || cost > 100000 || keyLen > 64) throw new Error("voe: reto fuera de limites cost=" + cost + " len=" + keyLen);
+  const opt = { passwordEncoding: "hex", saltEncoding: "hex" };
+  // Self-check: is the hex option honoured? (same bytes given as hex and as text must match)
+  const t1 = kino.crypto.pbkdf2("sha256", "6162", "6364", 1, 16, opt);
+  const t2 = kino.crypto.pbkdf2("sha256", "ab", "cd", 1, 16);
+  if (t1 !== t2) throw new Error("voe: pbkdf2 sin soporte hex");
+  const started = Date.now();
+  for (let counter = 0; counter < 60000 && Date.now() - started < 14000; counter++) {
+    const c = ("00000000" + counter.toString(16)).slice(-8);
+    const hex = kino.crypto.pbkdf2(alg, String(p.nonce) + c, String(p.salt), cost, keyLen, opt);
+    if (hex.indexOf(prefix) === 0) return { counter: counter, derivedKey: hex, time: Date.now() - started };
+  }
+  throw new Error("voe: reto no resuelto a tiempo");
+}
+async function passAltcha(url, html) {
+  const action = /<form[^>]+action="([^"]+)"/i.exec(html);
+  const challenge = /challenge="([^"]+)"/i.exec(html);
+  const token = /name="_token"\s+value="([^"]+)"/i.exec(html);
+  if (!action || !challenge) throw new Error("voe: reto sin formulario");
+  const origin = (url.match(/^https?:\/\/[^\/]+/) || [""])[0];
+  const abs = (u) => (/^https?:/.test(u) ? u : u.charAt(0) === "/" ? origin + u : origin + "/" + u);
+  const cr = await kino.fetch(abs(decodeHtmlAttr(challenge[1])), { headers: { "User-Agent": BROWSER_UA, Accept: "application/json", Referer: url } });
+  if (!cr.ok) throw new Error("voe: reto HTTP " + cr.status);
+  const data = await cr.json();
+  const sol = altchaSolve(data.parameters || {});
+  const payload = btoa(JSON.stringify({ challenge: { parameters: data.parameters, signature: data.signature }, solution: { counter: sol.counter, derivedKey: sol.derivedKey, time: sol.time } }));
+  const body = "_token=" + encodeURIComponent(token ? token[1] : "") + "&altcha=" + encodeURIComponent(payload) + "&access=0";
+  const pr = await kino.fetch(abs(decodeHtmlAttr(action[1])), {
+    method: "POST",
+    headers: { "User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded", Referer: url, Origin: origin },
+    body: body,
+  });
+  if (!pr.ok) throw new Error("voe: reto rechazado HTTP " + pr.status);
+  return await pr.text();
+}
 async function fromVoe(embedUrl) {
   let url = embedUrl;
-  for (let hop = 0; hop < 3; hop++) {
+  let note = "";
+  for (let hop = 0; hop < 4; hop++) {
     const r = await kino.fetch(url, { headers: { "User-Agent": BROWSER_UA } });
     if (!r.ok) throw new Error("voe HTTP " + r.status);
-    const html = await r.text();
-    const source = voeSourceFrom(html);
+    let html = await r.text();
+    let source = voeSourceFrom(html);
+    if (!source && html.indexOf("altcha-widget") >= 0) {
+      note = "reto ALTCHA";
+      html = await passAltcha(url, html);
+      source = voeSourceFrom(html);
+    }
     if (source) {
       return {
         url: source,
@@ -253,7 +303,7 @@ async function fromVoe(embedUrl) {
     if (!next) break;
     url = next[1];
   }
-  throw new Error("voe: no source in page");
+  throw new Error("voe: no source in page" + (note ? " (" + note + ")" : ""));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -459,7 +509,25 @@ async function fromUpnShare(embedUrl) {
   const headers = { Referer: origin + "/", "User-Agent": BROWSER_UA };
   const api = origin + "/api/v1/video?id=" + encodeURIComponent(id) + "&w=1920&h=1080&r=" + encodeURIComponent(BASE + "/");
   const r = await kino.fetch(api, { headers });
-  if (!r.ok) throw new Error("upnshare api HTTP " + r.status);
+  if (!r.ok) {
+    // DIAG v1.7.17: old API is gone; show what the new player API holds (values, not just keys).
+    let diag = "";
+    try {
+      const host = origin.replace(/^https?:\/\//, "");
+      const rr = await kino.fetch(origin + "/api/public/resolve?file1=" + encodeURIComponent(id) + "&host=" + encodeURIComponent(host), { headers: { Referer: origin + "/", "User-Agent": BROWSER_UA, "X-Forwarded-Host": host } });
+      const j = await rr.json();
+      const turbo = j && j.url;
+      const code = String(turbo || "").split("/").pop();
+      const tb = String(turbo).match(/^https?:\/\/[^\/]+/)[0];
+      const sr = await kino.fetch(tb + "/api/stream?s=" + encodeURIComponent(code), { headers: { Referer: tb + "/", "User-Agent": BROWSER_UA } });
+      const sj = await sr.json();
+      const cut = (k) => k + "=" + JSON.stringify(sj[k]).slice(0, 160);
+      diag = " | TURBO " + turbo + " | " + ["settings", "download", "slide", "player_ui", "subtitles"].map(cut).join(" | ");
+    } catch (e) {
+      diag = " | diag err " + (e && e.message);
+    }
+    throw new Error("upnshare api HTTP " + r.status + diag);
+  }
   let info;
   try {
     info = JSON.parse(aesCbcDecryptHex(await r.text(), UPN_KEY, UPN_IV));

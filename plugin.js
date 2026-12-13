@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.7.19 (home + categories, 5 servers, fetchHosts "any", resolveAhead)
+// AnimeAV1 for Kino — v1.7.21 (= código de la 1.7.15 limpia) (home + categories, 5 servers, fetchHosts "any", resolveAhead)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -234,63 +234,13 @@ function voeSourceFrom(html) {
 
 // Voe: voe.sx answers with a JS redirect to a mirror domain that rotates now and then; the
 // mirror holds the player. The HLS lives on a CDN whose domain rotates too (hence streamHosts).
-// Sometimes Voe shows "Confirm you're human" (ALTCHA): a PBKDF2 proof of work, solved here.
-function decodeHtmlAttr(s) {
-  return String(s).replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#0?39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-}
-function altchaSolve(p) {
-  const prefix = String(p.keyPrefix || "");
-  const cost = Number(p.cost) || 0;
-  const keyLen = Number(p.keyLength) || 32;
-  const alg = /512/.test(p.algorithm || "") ? "sha512" : /1\b/.test(p.algorithm || "") ? "sha1" : "sha256";
-  if (!cost || cost > 100000 || keyLen > 64) throw new Error("voe: reto fuera de limites cost=" + cost + " len=" + keyLen);
-  const opt = { passwordEncoding: "hex", saltEncoding: "hex" };
-  // Self-check: is the hex option honoured? (same bytes given as hex and as text must match)
-  const t1 = kino.crypto.pbkdf2("sha256", "6162", "6364", 1, 16, opt);
-  const t2 = kino.crypto.pbkdf2("sha256", "ab", "cd", 1, 16);
-  if (t1 !== t2) throw new Error("voe: pbkdf2 sin soporte hex");
-  const started = Date.now();
-  for (let counter = 0; counter < 60000 && Date.now() - started < 14000; counter++) {
-    const c = ("00000000" + counter.toString(16)).slice(-8);
-    const hex = kino.crypto.pbkdf2(alg, String(p.nonce) + c, String(p.salt), cost, keyLen, opt);
-    if (hex.indexOf(prefix) === 0) return { counter: counter, derivedKey: hex, time: Date.now() - started };
-  }
-  throw new Error("voe: reto no resuelto a tiempo");
-}
-async function passAltcha(url, html) {
-  const action = /<form[^>]+action="([^"]+)"/i.exec(html);
-  const challenge = /challenge="([^"]+)"/i.exec(html);
-  const token = /name="_token"\s+value="([^"]+)"/i.exec(html);
-  if (!action || !challenge) throw new Error("voe: reto sin formulario");
-  const origin = (url.match(/^https?:\/\/[^\/]+/) || [""])[0];
-  const abs = (u) => (/^https?:/.test(u) ? u : u.charAt(0) === "/" ? origin + u : origin + "/" + u);
-  const cr = await kino.fetch(abs(decodeHtmlAttr(challenge[1])), { headers: { "User-Agent": BROWSER_UA, Accept: "application/json", Referer: url } });
-  if (!cr.ok) throw new Error("voe: reto HTTP " + cr.status);
-  const data = await cr.json();
-  const sol = altchaSolve(data.parameters || {});
-  const payload = btoa(JSON.stringify({ challenge: { parameters: data.parameters, signature: data.signature }, solution: { counter: sol.counter, derivedKey: sol.derivedKey, time: sol.time } }));
-  const body = "_token=" + encodeURIComponent(token ? token[1] : "") + "&altcha=" + encodeURIComponent(payload) + "&access=0";
-  const pr = await kino.fetch(abs(decodeHtmlAttr(action[1])), {
-    method: "POST",
-    headers: { "User-Agent": BROWSER_UA, "Content-Type": "application/x-www-form-urlencoded", Referer: url, Origin: origin },
-    body: body,
-  });
-  if (!pr.ok) throw new Error("voe: reto rechazado HTTP " + pr.status);
-  return await pr.text();
-}
 async function fromVoe(embedUrl) {
   let url = embedUrl;
-  let note = "";
-  for (let hop = 0; hop < 4; hop++) {
+  for (let hop = 0; hop < 3; hop++) {
     const r = await kino.fetch(url, { headers: { "User-Agent": BROWSER_UA } });
     if (!r.ok) throw new Error("voe HTTP " + r.status);
-    let html = await r.text();
-    let source = voeSourceFrom(html);
-    if (!source && html.indexOf("altcha-widget") >= 0) {
-      note = "reto ALTCHA";
-      html = await passAltcha(url, html);
-      source = voeSourceFrom(html);
-    }
+    const html = await r.text();
+    const source = voeSourceFrom(html);
     if (source) {
       return {
         url: source,
@@ -303,7 +253,7 @@ async function fromVoe(embedUrl) {
     if (!next) break;
     url = next[1];
   }
-  throw new Error("voe: no source in page" + (note ? " (" + note + ")" : ""));
+  throw new Error("voe: no source in page");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -533,55 +483,12 @@ async function fromUpnShare(embedUrl) {
   throw lastErr || new Error("upnshare: no playable link");
 }
 
-// Any other server the site offers (HLS, Byse, ...): use the link directly if it is a playlist or
-// mp4, otherwise open the page and look for one. If nothing is found, the error shows what the page is.
-async function fromOther(embedUrl) {
-  const headers = { Referer: BASE + "/", "User-Agent": BROWSER_UA };
-  const u = String(embedUrl);
-  const kindOf = (x) => (/\.m3u8(\?|$)/i.test(x) ? "hls" : /\.mp4(\?|$)/i.test(x) ? "mp4" : "");
-  let found = kindOf(u) ? u : "";
-  let tail = "";
-  if (!found) {
-    const r = await kino.fetch(u, { headers, timeoutMs: 9000 });
-    const html = await r.text();
-    const m = html.replace(/\\\//g, "/").match(/https?:\/\/[^"'\s<>\\]+\.(?:m3u8|mp4)[^"'\s<>\\]*/i);
-    if (m) found = m[0];
-    else tail = " HTTP " + r.status + " ct=" + ((r.headers && r.headers["content-type"]) || "?") + " len=" + html.length + " " + html.replace(/\s+/g, " ").slice(0, 140);
-  }
-  if (!found) throw new Error("other: no link in " + u.slice(0, 80) + tail);
-  const h2 = { Referer: (u.match(/^https?:\/\/[^\/]+/) || [""])[0] + "/", "User-Agent": BROWSER_UA };
-  if (kindOf(found) === "hls") {
-    await checkHls(found, h2);
-    return { url: found, mime: "application/vnd.apple.mpegurl", headers: h2, expiresInSeconds: 1800 };
-  }
-  await checkVideo(found, h2);
-  return { url: found, headers: h2 };
-}
-
-// HLS server (player.zilla-networks.com): the embed page /play/<32 hex> only starts a JW Player on
-// https://player.zilla-networks.com/m3u8/<same id>. That playlist is fragmented MP4 whose parts are
-// named *.html, so the checks are done on the playlist and the first part only.
-async function fromZilla(embedUrl) {
-  const m = String(embedUrl).match(/^(https?:\/\/[^\/]+)\/play\/([0-9a-fA-F]{32})/);
-  if (!m) throw new Error("hls: bad embed url " + String(embedUrl).slice(0, 80));
-  const origin = m[1];
-  const headers = { Referer: origin + "/play/" + m[2], Origin: origin, "User-Agent": BROWSER_UA };
-  const url = origin + "/m3u8/" + m[2];
-  try {
-    await checkHls(url, headers);
-  } catch (e) {
-    throw new Error("hls: " + (e && e.message) + " (" + url.slice(-40) + ")");
-  }
-  return { url: url, mime: "application/vnd.apple.mpegurl", headers: headers, expiresInSeconds: 1800 };
-}
-
 const RESOLVERS = {
   Voe: fromVoe,
   MP4Upload: fromMp4Upload,
   YourUpload: fromYourUpload,
   StreamTape: fromStreamTape,
   UPNShare: fromUpnShare,
-  HLS: fromZilla,
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -606,10 +513,8 @@ const SERVER_KEYS = {
   yourupload: "YourUpload",
   streamtape: "StreamTape",
   upnshare: "UPNShare",
-  hls: "HLS",
-  byse: "Byse",
 };
-const DEFAULT_ORDER = ["Voe", "UPNShare", "MP4Upload", "YourUpload", "StreamTape", "HLS", "Byse"];
+const DEFAULT_ORDER = ["Voe", "UPNShare", "MP4Upload", "YourUpload", "StreamTape"];
 
 function serverOrder() {
   const first = SERVER_KEYS[kino.config.get("servidor")];
@@ -642,17 +547,15 @@ export async function resolve(ref) {
   const started = Date.now();
 
   for (const lang of langs) {
-    const list = (embeds[lang] || []).filter((e) => e && e.url);
-    kino.log("animeav1 offers", lang, list.map((e) => e.server + "=" + String(e.url).slice(0, 70)).join(" ; "));
-    const low = order.map((x) => x.toLowerCase());
-    list.sort((a, b) => { const ia = low.indexOf(String(a.server).toLowerCase()), ib = low.indexOf(String(b.server).toLowerCase()); return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); });
+    const list = (embeds[lang] || []).filter((e) => e && e.url && RESOLVERS[e.server]);
+    list.sort((a, b) => order.indexOf(a.server) - order.indexOf(b.server));
     for (const e of list) {
       if (Date.now() - started > RESOLVE_BUDGET_MS) {
         failures.push(`${lang}/${e.server}: skipped, out of time`);
         continue;
       }
       try {
-        return await (RESOLVERS[e.server] || fromOther)(e.url);
+        return await RESOLVERS[e.server](e.url);
       } catch (err) {
         if (err && err.code === "host_not_allowed") failures.push(`${lang}/${e.server}: host rejected`);
         else failures.push(`${lang}/${e.server}: ${err && err.message}`);

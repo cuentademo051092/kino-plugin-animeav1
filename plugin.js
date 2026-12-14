@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.8.1 (código de la 1.7.21 + pantalla propia estilo Megaplay)
+// AnimeAV1 for Kino — v1.8.2 (código de la 1.7.21 + pantalla propia estilo Megaplay)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -1008,7 +1008,22 @@ const scrSkeleton = () => [
   })),
 ];
 
+const scrBack = () => ({ type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", tooltip: "Atrás", tooltipEn: "Back", onPressed: "back" });
+
+const scrGear = () => ({ type: "IconButton", key: "settingsButton", icon: "settings", labelText: "Ajustes", labelTextEn: "Settings", tooltip: "Ajustes", tooltipEn: "Settings", onPressed: { event: "go", arg: "settings" } });
+
+const scrSearchGo = { go: { searchScreen: true } };
+
+function scrSettingsView() {
+  return {
+    type: "Scaffold",
+    appBar: { type: "AppBar", mergeWithKinoBar: true, dense: true, divider: false, leading: scrBack(), title: scrLogo() },
+    body: { type: "SingleChildScrollView", key: "settings-page", children: [{ type: "Column", padding: { compact: 12, expanded: 24 }, gap: 16, children: [{ type: "settings", key: "form" }] }] },
+  };
+}
+
 function scrView(ctx) {
+  if (ctx && ctx.route && ctx.route.name === "settings") return scrSettingsView();
   const st = ctx && ctx.state && typeof ctx.state === "object" ? ctx.state : {};
   const tab = SECTION_TABS.some((t) => t.id === st.tab) ? st.tab : "inicio";
   const tv = !!ctx && ctx.device === "tv";
@@ -1041,8 +1056,12 @@ function scrView(ctx) {
       dense: true,
       divider: false,
       leading: { type: "IconButton", key: "close", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", tooltip: "Atrás", tooltipEn: "Back", onPressed: { go: { close: true } } },
+      actions: tv
+        ? [{ type: "IconButton", key: "searchButton", icon: "search", labelText: "Buscar", labelTextEn: "Search", tooltip: "Buscar", tooltipEn: "Search", onPressed: scrSearchGo }, scrGear()]
+        : [scrGear()],
       title: tv ? { type: "Row", key: "titleRow", gap: 24, crossAxisAlignment: "center", children: [scrLogo(), scrTabBar(tab)] } : scrLogo(),
     },
+    ...(tv ? {} : { floatingActionButton: { type: "FloatingActionButton", key: "searchFab", icon: "search", tooltip: "Buscar", tooltipEn: "Search", onPressed: scrSearchGo } }),
     body: {
       type: "Column",
       key: "page",
@@ -1077,6 +1096,12 @@ const scrEvents = {
       failed[tab] = true;
     }
     return { state: { failed, v: Date.now() } };
+  },
+  go({ arg }) {
+    return arg === "settings" ? { route: { push: "settings" } } : null;
+  },
+  back() {
+    return { route: { pop: true } };
   },
   retry({ state }) {
     const tab = SECTION_TABS.some((t) => t.id === state.tab) ? state.tab : "inicio";

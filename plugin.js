@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.8.3 (código de la 1.7.21 + pantalla propia estilo Megaplay)
+// AnimeAV1 for Kino — v1.8.4 (código de la 1.7.21 + pantalla propia estilo Megaplay)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -864,7 +864,31 @@ const scrCard = (it) => {
   return c;
 };
 
+async function scrLoadGenres() {
+  const tiles = await Promise.all(
+    GENEROS.map(async ([slug, name]) => {
+      const tile = { slug, name, image: "" };
+      try {
+        const p = await paramsFor("gen:" + slug);
+        const items = p ? (await loadCatalog(p, 1)).items : [];
+        const cands = items.filter((it) => it.backdrop).slice(0, 3);
+        const ok = await Promise.all(cands.map((it) => hasBackdrop(it).catch(() => false)));
+        const i = ok.indexOf(true);
+        if (i >= 0) tile.image = cands[i].backdrop;
+      } catch (e) {
+        kino.log("animeav1 genre", slug, "failed:", e && e.message);
+      }
+      return tile;
+    })
+  );
+  if (!tiles.some((t) => t.image)) throw kino.error("unavailable", "screen: no genre images");
+  const data = { slides: [], rails: [], tiles };
+  scrMemo.set("generos", data);
+  return data;
+}
+
 async function scrLoad(tab) {
+  if (tab === "generos") return scrLoadGenres();
   const rowsRaw = await Promise.all(defsForTab(tab).map(buildRow));
   const rows = rowsRaw.filter(Boolean);
   await Promise.all(
@@ -1041,6 +1065,33 @@ const scrTop = (r) => {
   };
 };
 
+
+// Géneros (v1.8.4): cuadrícula de recuadros con una portada por género; al tocar abre la lista del género.
+const SCR_SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNkYGCYxoAHMDEQAMNDAQChoACmoK2AMQAAAABJRU5ErkJggg==";
+
+const scrGenreTile = (t) => ({
+  type: "Stack",
+  key: "g-" + t.slug,
+  h: 96,
+  radius: "medium",
+  background: "surface",
+  onTap: { go: { browse: { ref: "gen:" + t.slug, title: t.name } } },
+  children: [
+    ...(t.image ? [{ type: "Image", key: "g-img-" + t.slug, url: t.image, fit: "cover", h: 96, alt: t.name, altEn: t.name, positioned: { top: 0, left: 0, right: 0, bottom: 0 } }] : []),
+    ...(t.image ? [{ type: "Image", key: "g-dim-" + t.slug, url: SCR_SCRIM, fit: "cover", h: 96, alt: "", positioned: { top: 0, left: 0, right: 0, bottom: 0 } }] : []),
+    {
+      type: "Column",
+      key: "g-txt-" + t.slug,
+      positioned: { top: 0, left: 8, right: 8, bottom: 0 },
+      mainAxisAlignment: "center",
+      crossAxisAlignment: "center",
+      children: [{ type: "Text", key: "g-name-" + t.slug, text: t.name, textEn: t.name, style: "h4", bold: true, maxLines: 2, textAlign: "center" }],
+    },
+  ],
+});
+
+const scrGenreGrid = (tiles, tv) => ({ type: "GridView", key: "genres", columns: tv ? 4 : 2, gap: 12, children: tiles.map(scrGenreTile) });
+
 const scrSkeleton = () => [
   { type: "Skeleton", key: "heroSkeleton", shape: "block", height: { compact: 200, expanded: 320 } },
   ...[1, 2].map((n) => ({
@@ -1077,7 +1128,10 @@ function scrView(ctx) {
   const failed = !!(st.failed && st.failed[tab]);
   const body = [];
   let banner = null;
-  if (data) {
+  if (tab === "generos") {
+    const tiles = data && data.tiles ? data.tiles : GENEROS.map(([slug, name]) => ({ slug, name, image: "" }));
+    body.push(scrGenreGrid(tiles, tv));
+  } else if (data) {
     if (data.slides.length > 0) banner = scrHero(data.slides);
     const topRail = tab === "inicio" ? data.rails.find((r) => r.id === "ord" && r.items.filter((c) => c.poster).length >= 5) : null;
     if (topRail) body.push(scrTop(topRail));

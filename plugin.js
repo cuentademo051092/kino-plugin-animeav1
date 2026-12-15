@@ -1,4 +1,4 @@
-// AnimeAV1 for Kino — v1.8.4 (código de la 1.7.21 + pantalla propia estilo Megaplay)
+// AnimeAV1 for Kino — v1.8.5 (código de la 1.7.21 + pantalla propia estilo Megaplay)
 //
 // Why Voe comes first: MP4Upload serves AnimeAV1's files as AV1 10-bit at 1440x1080. A phone
 // decodes that in software, but most Android TVs and Fire TV Sticks have no AV1 decoder and
@@ -865,22 +865,43 @@ const scrCard = (it) => {
 };
 
 async function scrLoadGenres() {
-  const tiles = await Promise.all(
-    GENEROS.map(async ([slug, name]) => {
-      const tile = { slug, name, image: "" };
+  // 1) Las primeras páginas de cada género (en paralelo).
+  const lists = await Promise.all(
+    GENEROS.map(async ([slug]) => {
       try {
         const p = await paramsFor("gen:" + slug);
-        const items = p ? (await loadCatalog(p, 1)).items : [];
-        const cands = items.filter((it) => it.backdrop).slice(0, 3);
-        const ok = await Promise.all(cands.map((it) => hasBackdrop(it).catch(() => false)));
-        const i = ok.indexOf(true);
-        if (i >= 0) tile.image = cands[i].backdrop;
+        return p ? (await loadCatalog(p, 1)).items : [];
       } catch (e) {
         kino.log("animeav1 genre", slug, "failed:", e && e.message);
+        return [];
       }
-      return tile;
     })
   );
+  // 2) Hasta 6 candidatos por género con imagen de fondo; se verifican todos juntos (sin repetir URL).
+  const cands = lists.map((items) => items.filter((it) => it.backdrop).slice(0, 6));
+  const urls = [...new Set(cands.flat().map((it) => it.backdrop))];
+  const okUrl = new Set();
+  await Promise.all(
+    urls.map(async (u) => {
+      const it = cands.flat().find((c) => c.backdrop === u);
+      if (await hasBackdrop(it).catch(() => false)) okUrl.add(u);
+    })
+  );
+  // 3) Cada género elige una imagen que no use otro género; si no hay, una repetida; si no, un póster.
+  const used = new Set();
+  const tiles = GENEROS.map(([slug, name], i) => {
+    const good = cands[i].filter((it) => okUrl.has(it.backdrop));
+    let image = "";
+    const fresh = good.find((it) => !used.has(it.backdrop));
+    if (fresh) image = fresh.backdrop;
+    else if (good.length) image = good[0].backdrop;
+    else {
+      const withPoster = lists[i].find((it) => it.poster && !used.has(it.poster));
+      if (withPoster) image = withPoster.poster;
+    }
+    if (image) used.add(image);
+    return { slug, name, image };
+  });
   if (!tiles.some((t) => t.image)) throw kino.error("unavailable", "screen: no genre images");
   const data = { slides: [], rails: [], tiles };
   scrMemo.set("generos", data);
@@ -1067,30 +1088,48 @@ const scrTop = (r) => {
 
 
 // Géneros (v1.8.4): cuadrícula de recuadros con una portada por género; al tocar abre la lista del género.
+const SCR_GENRE_BG = {
+  "accion": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAWklEQVR42q3SQQrAMAgEwNR35a35qW4vQUKTqgu5iIeBFdZn9K6AAQr4sk9fhNIGCKVnQl3belJFq59U1L8JQaxQ+pAQ629CqqvFrUAonRd3eA1KR8Vdeo3WXq7c981OC1uDAAAAAElFTkSuQmCC",
+  "aventura": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAZUlEQVR42pXRwQ2AMAwDQMhcrMRKbGqbBxW00FLnl0gnJZbXY99AkQIFlYGvuVojpUlFSkOKlCYVKY37JVPzCe1p6Lpg60+GmW4zGNorrtLUtLhWlwu+/i2up8fFDTTVLW6sweUEGmr4OqcqdGkAAAAASUVORK5CYII=",
+  "comedia": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAY0lEQVR42pXSsQ2AMAxEUfBcTMgQbHrfFAlRBAjOnYtX+Eu3HvsmElLKfpA87mGipCGjpEVGScN4ydPqL9maHm1rkVHSLw3f+t7wqzU3OJrRYGq1Bl9P0Z6Wri2ZmrYlX4vlBLxn996J3X8jAAAAAElFTkSuQmCC",
+  "drama": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAX0lEQVR42pXSSwqAMAyEYc25ejWv4k1n4sJShObhbEoWH/zQ5LzGTQeddHyG/Z2DSZpOk/Qq/NVvQdBwmKSLQqyZFFIdFiq9FxrdLA5R3CSdLg7laQg6+FZIp9FqHngA5XL4AvQUK1QAAAAASUVORK5CYII=",
+  "fantasia": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAXklEQVR42rXSsRGAMAxDUfBcjJO52NT6KRwgpVXQ5Fy8O1kXn+O6IYUg9Q0Syfa+Q1haKCzNk9DVlWBokWFpUFh6JfQ11aGv6x8MXSsZukobeiX0tfbS/dPQj6fBkRM3GPhTpXFrqwAAAABJRU5ErkJggg==",
+  "ciencia-ficcion": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAZElEQVR42pXSwQ3AIAwDwDZzdcWu0E1t9xFAPADFvyg6KbLhft5PhEgBbSAETsuc2zIsLTIsLSAsnRcMnRkM3S+UdWYw9JShpnuGsh61VnV/uLIeX6OqD7Wu9a7WrV7WetIX8QO2LffWtV78pgAAAABJRU5ErkJggg==",
+  "romance": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAZElEQVR42pXSUQ6AIAwDUN25vJJX8qZt/UCFIIHub0teAk23X8cJkSJESGVgP9c1UppipDSkSGmKkdL4vmRqNqEtDSlS+p9hobsMa20WVzXfDK5+XvD1vLiBnhQ31iy35GtsvAEZ/fg6deiBogAAAABJRU5ErkJggg==",
+  "shounen": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAXUlEQVR42pXSwQ2AMAxDUchcLMJybBp/LiBVpaXxJZc8yVKc/TqPBImEFOrmZxWWFoSln4S6FoSlE8LSUpdQOEBYukmo6TehrKvFtSAsvS5u8BqW/ituqKfFzXSy3Vp4+HfAdRtMAAAAAElFTkSuQmCC",
+  "misterio": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAX0lEQVR42pXSOwrAMAwE0UTnSplz5qbaSWEbQvBvG6PiwSDk87ofSBDKOnRf1SEsDQpLQ4alS8HQZQdDjwsaZsPSvcJUo19hpT+H29PtcNu6FbY1KCw9Pdzgj4WlD/IFoJj4upqafgUAAAAASUVORK5CYII=",
+  "terror": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAY0lEQVR42pXR0QmAMBADUL25HMEZ3TSJH6dFamkvP6WFV0LIfh0nJIqQIPE52d3fJ8PSlMLSkMLSzA91DTEs3RKqGq10UQ86zHUmGHo43Ez/h1vobri1/pYu6TZcVWeCobHpBoNm+J9B/L4BAAAAAElFTkSuQmCC",
+  "deportes": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAX0lEQVR42pXSsQ2AMAxEUfBcjMJsbOr7VI4iBRO7uepJv7nzem4cJBxcKNkw1tJI1tJRKGska2kca+m8kOikkOuvwq9eCjuNz4WCRqNQ01EoazR/qaDx8aWa3hUWfbheUTP4bddG2d0AAAAASUVORK5CYII=",
+  "slice-of-life": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAIAAACQkWg2AAAAY0lEQVR42pXSUQ6AIAwDUN25vJ7X8KZt/UAU4WPrD4HkJV069uM6BYoUKOC5/E4I3zMsLTIsLSAsLTIsLbwj1XRLMPSakOgpIddjQkn3Wsu6Lc7Q/WuU9Vproqdacz0mlPQG3M929+/ZXRpGAAAAAElFTkSuQmCC",
+};
+
 const SCR_SCRIM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAFklEQVR42mNkYGCYxoAHMDEQAMNDAQChoACmoK2AMQAAAABJRU5ErkJggg==";
 
-const scrGenreTile = (t) => ({
-  type: "Stack",
-  key: "g-" + t.slug,
-  h: 96,
-  radius: "medium",
-  background: "surface",
-  onTap: { go: { browse: { ref: "gen:" + t.slug, title: t.name } } },
-  children: [
-    ...(t.image ? [{ type: "Image", key: "g-img-" + t.slug, url: t.image, fit: "cover", h: 96, alt: t.name, altEn: t.name, positioned: { top: 0, left: 0, right: 0, bottom: 0 } }] : []),
-    ...(t.image ? [{ type: "Image", key: "g-dim-" + t.slug, url: SCR_SCRIM, fit: "cover", h: 96, alt: "", positioned: { top: 0, left: 0, right: 0, bottom: 0 } }] : []),
-    {
-      type: "Column",
-      key: "g-txt-" + t.slug,
-      positioned: { top: 0, left: 8, right: 8, bottom: 0 },
-      mainAxisAlignment: "center",
-      crossAxisAlignment: "center",
-      children: [{ type: "Text", key: "g-name-" + t.slug, text: t.name, textEn: t.name, style: "h4", bold: true, maxLines: 2, textAlign: "center" }],
-    },
-  ],
-});
+const scrGenreTile = (t, tv) => {
+  const h = tv ? 120 : 96;
+  return {
+    type: "Stack",
+    key: "g-" + t.slug,
+    h,
+    radius: "medium",
+    background: "surface",
+    onTap: { go: { browse: { ref: "gen:" + t.slug, title: t.name } } },
+    children: [
+      { type: "Image", key: "g-img-" + t.slug, url: t.image || SCR_GENRE_BG[t.slug] || SCR_SCRIM, fit: "cover", h, alt: t.name, altEn: t.name, positioned: { top: 0, left: 0, right: 0, bottom: 0 } },
+      ...(t.image ? [{ type: "Image", key: "g-dim-" + t.slug, url: SCR_SCRIM, fit: "cover", h, alt: "", positioned: { top: 0, left: 0, right: 0, bottom: 0 } }] : []),
+      {
+        type: "Column",
+        key: "g-txt-" + t.slug,
+        positioned: { top: 0, left: 8, right: 8, bottom: 0 },
+        mainAxisAlignment: "center",
+        crossAxisAlignment: "center",
+        children: [{ type: "Text", key: "g-name-" + t.slug, text: t.name, textEn: t.name, style: "h4", bold: true, maxLines: 2, textAlign: "center" }],
+      },
+    ],
+  };
+};
 
-const scrGenreGrid = (tiles, tv) => ({ type: "GridView", key: "genres", columns: tv ? 4 : 2, gap: 12, children: tiles.map(scrGenreTile) });
+const scrGenreGrid = (tiles, tv) => ({ type: "GridView", key: "genres", columns: tv ? 4 : 2, gap: 12, children: tiles.map((t) => scrGenreTile(t, tv)) });
 
 const scrSkeleton = () => [
   { type: "Skeleton", key: "heroSkeleton", shape: "block", height: { compact: 200, expanded: 320 } },
